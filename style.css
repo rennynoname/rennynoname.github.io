@@ -658,21 +658,26 @@ footer p {
   color: inherit;
 }
 
-/* On phones the photo stays on the left and the text wraps around it */
+/* On phones the photo sits above the text, centred */
 @media only screen and (max-width: 600px) {
   .home-intro {
     display: block;
   }
   .home-photo {
-    float: left;
-    width: 120px;
-    margin: 0.3em 1.2em 0.6em 0;
-  }
-  .home-intro::after {
-    content: "";
     display: block;
-    clear: both;
+    width: 160px;
+    margin: 0 auto 1.8em auto;
   }
+}
+
+/* ---------- Footer and contact email ---------- */
+
+.footer-contact a {
+  letter-spacing: 1px;
+}
+
+.contact-email {
+  margin: 0 0 1.4em 0;
 }
 
 /* ---------- Footer links ---------- */
@@ -682,4 +687,9 @@ footer p {
   text-transform: uppercase;
   letter-spacing: 2px !important;
   font-size: 0.85rem;
+}
+
+.interests-intro {
+  margin: 0 0 1.4em 0;
+  line-height: 1.75;
 }
