@@ -509,6 +509,11 @@ footer p {
   margin: 0.5em 0 0 0;
 }
 
+/* Space between consecutive paragraphs in an entry */
+.cv-entry p + p {
+  margin-top: 1em;
+}
+
 /* Thesis PDF link inside a research entry (overrides .cv-entry p) */
 .cv-entry p.cv-download {
   font-family: 'Cormorant Garamond', serif;
