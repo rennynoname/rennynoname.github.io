@@ -695,6 +695,10 @@ footer p {
 }
 
 .footer-sep {
-  margin: 0 0.8em;
+  margin: 0 1.8em;
   color: #6f665f;
+}
+
+@media only screen and (max-width: 600px) {
+  .footer-sep { margin: 0 1.1em; }
 }
