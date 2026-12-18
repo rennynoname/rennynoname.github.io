@@ -693,3 +693,8 @@ footer p {
   margin: 0 0 1.4em 0;
   line-height: 1.75;
 }
+
+.footer-sep {
+  margin: 0 0.8em;
+  color: #6f665f;
+}
