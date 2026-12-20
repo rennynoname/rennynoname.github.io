@@ -1,6 +1,14 @@
 // cosmos.js: a lensable starfield and a "where are you" odometer.
 //
-// 1. Starfield. Faint stars sit behind the page. The cursor (or a finger) is an
+// 1. Starfield. The stars behind the page are the real sky overhead for the
+//    visitor right now: catalog stars (sky-data.json) placed by the visitor's
+//    local sidereal time and latitude, looking straight up (zenith at the
+//    centre of the screen, north at the top, east on the left, as a sky map
+//    held overhead). Location comes from the browser's time zone, with no
+//    permission prompt; visitors can opt in to their exact location. The sky
+//    turns in real time. If the catalog can't load, random stars stand in.
+//
+//    The cursor (or a finger) is an
 //    invisible point mass: each star's light is bent by the standard point-lens
 //    equations, so stars near it split into two images, stretch into arcs, and
 //    form an Einstein ring when the cursor sits right on top of one. Lensing
@@ -26,30 +34,105 @@
   var ctx = canvas.getContext('2d');
 
   var W = 0, H = 0, dpr = 1;
-  var stars = [];
+  var stars = [];       // what gets drawn: {x, y, r, a, c, tw, ph}
+  var catalog = null;   // [[ra deg, dec deg, magnitude, B-V], ...]
+  var fade = 0;         // stars fade in once placed
 
-  // Warm whites to match the site's palette, with the odd blue or amber star.
-  var palette = [
-    [236, 231, 225], [236, 231, 225], [236, 231, 225], [236, 231, 225],
-    [214, 222, 240], [240, 214, 186]
-  ];
+  // ---- where the visitor is
 
-  function makeStars() {
+  var DEG = Math.PI / 180;
+  var place = { lat: 51.48, lon: 0, label: 'Greenwich', exact: false };
+
+  function placeFromTimeZone(zones) {
+    var tz = '';
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    var c = zones && zones[tz];
+    if (!c) return;
+    var city = tz.split('/').pop().replace(/_/g, ' ');
+    place = { lat: c[0], lon: c[1], label: city, exact: false };
+  }
+
+  // ---- star colour from B-V index, softened to sit in the site's palette
+
+  function starColour(bv) {
+    var stops = [[-0.3, [196, 212, 246]], [0.0, [214, 224, 244]], [0.6, [238, 233, 226]],
+                 [1.1, [244, 222, 196]], [1.8, [242, 198, 164]]];
+    if (bv <= stops[0][0]) return stops[0][1];
+    for (var i = 1; i < stops.length; i++) {
+      if (bv <= stops[i][0]) {
+        var t = (bv - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0]);
+        var a = stops[i - 1][1], b = stops[i][1];
+        return [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t),
+                Math.round(a[2] + (b[2] - a[2]) * t)];
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+
+  // ---- place catalog stars in the visitor's sky right now
+
+  function placeStars() {
+    if (!catalog) return;
+    var jd = Date.now() / 86400000 + 2440587.5;
+    var gmst = 280.46061837 + 360.98564736629 * (jd - 2451545);
+    var lst = gmst + place.lon;
+    var sinLat = Math.sin(place.lat * DEG), cosLat = Math.cos(place.lat * DEG);
+
+    // Stereographic projection centred on the zenith. The screen's corners
+    // reach about 70 degrees from the zenith, so most of the sky above the
+    // horizon is in view and the constellations keep their familiar shapes.
+    var cx = W / 2, cy = H / 2;
+    var scale = Math.sqrt(W * W + H * H) / 2 / (2 * Math.tan(35 * DEG));
+    var margin = 140; // keep stars just off screen so lensing can pull them in
+
+    var out = [];
+    for (var i = 0; i < catalog.length; i++) {
+      var s = catalog[i];
+      var ha = (lst - s[0]) * DEG, dec = s[1] * DEG;
+      var sinDec = Math.sin(dec), cosDec = Math.cos(dec);
+      var sinAlt = sinLat * sinDec + cosLat * cosDec * Math.cos(ha);
+      if (sinAlt < 0) continue; // below the horizon
+      var alt = Math.asin(sinAlt);
+      // Azimuth from north through east.
+      var az = Math.atan2(-cosDec * Math.sin(ha), sinDec * cosLat - cosDec * Math.cos(ha) * sinLat);
+      var rr = scale * 2 * Math.tan((Math.PI / 2 - alt) / 2);
+      var x = cx - rr * Math.sin(az); // east on the left, as seen looking up
+      var y = cy - rr * Math.cos(az); // north at the top
+      if (x < -margin || x > W + margin || y < -margin || y > H + margin) continue;
+
+      var m = s[2];
+      var horizon = Math.min(1, alt / (12 * DEG)); // dimmer near the horizon
+      out.push({
+        x: x, y: y,
+        r: Math.max(0.38, 1.8 - 0.25 * m),
+        a: Math.max(0.14, Math.min(0.85, 0.9 - 0.12 * m)) * (0.35 + 0.65 * horizon),
+        c: s[4] || (s[4] = starColour(s[3])),
+        tw: 0.4 + ((i * 7919) % 100) / 70,  // steady per-star twinkle
+        ph: (i * 2.399) % (Math.PI * 2)
+      });
+    }
+    stars = out;
+  }
+
+  // ---- fallback: random stars if the catalog can't load
+
+  function randomStars() {
+    var palette = [[236, 231, 225], [236, 231, 225], [236, 231, 225], [214, 222, 240], [240, 214, 186]];
     var count = Math.min(420, Math.round((W * H) / 3800));
     stars = [];
     for (var i = 0; i < count; i++) {
       var big = Math.random() < 0.06;
       stars.push({
-        x: Math.random() * W,
-        y: Math.random() * H,
+        x: Math.random() * W, y: Math.random() * H,
         r: big ? 1.1 + Math.random() * 0.6 : 0.35 + Math.random() * 0.7,
         a: big ? 0.55 + Math.random() * 0.3 : 0.18 + Math.random() * 0.4,
         c: palette[(Math.random() * palette.length) | 0],
-        tw: 0.4 + Math.random() * 1.4,   // twinkle speed
-        ph: Math.random() * Math.PI * 2  // twinkle phase
+        tw: 0.4 + Math.random() * 1.4, ph: Math.random() * Math.PI * 2
       });
     }
   }
+
+  var usingCatalog = false;
 
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -60,7 +143,7 @@
     canvas.style.width = W + 'px';
     canvas.style.height = H + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    makeStars();
+    if (usingCatalog) placeStars();
     if (reduceMotion) draw(0);
   }
 
@@ -97,14 +180,11 @@
     var thetaE = EINSTEIN_RADIUS * lens.s;
     var lensing = thetaE > 0.5;
     var thetaE2 = thetaE * thetaE;
-    var scroll = reduceMotion ? 0 : window.scrollY * 0.08; // gentle parallax
-
     for (var i = 0; i < stars.length; i++) {
       var st = stars[i];
-      var x = st.x;
-      var y = ((st.y - scroll) % H + H) % H;
-      var tw = reduceMotion ? 1 : 0.75 + 0.25 * Math.sin(t * 0.001 * st.tw + st.ph);
-      var alpha = st.a * tw;
+      var x = st.x, y = st.y; // fixed to the sky, so no scroll parallax
+      var tw = reduceMotion ? 1 : 0.8 + 0.2 * Math.sin(t * 0.001 * st.tw + st.ph);
+      var alpha = st.a * tw * fade;
 
       if (!lensing) {
         drawStar(x, y, st.r, st.r, 0, alpha, st.c);
@@ -162,6 +242,7 @@
     lens.x += (lens.tx - lens.x) * 0.18;
     lens.y += (lens.ty - lens.y) * 0.18;
     lens.s += (lens.ts - lens.s) * 0.06;
+    if (stars.length && fade < 1) fade = Math.min(1, fade + 0.02);
     draw(t);
     requestAnimationFrame(frame);
   }
@@ -169,6 +250,36 @@
   window.addEventListener('resize', resize);
   resize();
   if (!reduceMotion) requestAnimationFrame(frame);
+
+  // Load the catalog, then keep the sky turning: the Earth rotates a quarter
+  // of a degree a minute, so re-placing the stars every few seconds is smooth.
+  var onPlaceChange = function () {};
+  fetch('sky-data.json')
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (data) {
+      catalog = data.stars;
+      placeFromTimeZone(data.zones);
+      usingCatalog = true;
+      placeStars();
+      if (reduceMotion) { fade = 1; draw(0); }
+      setInterval(function () { placeStars(); if (reduceMotion) draw(0); }, reduceMotion ? 60000 : 4000);
+      onPlaceChange();
+    })
+    .catch(function () {
+      randomStars();
+      if (reduceMotion) { fade = 1; draw(0); }
+    });
+
+  function useExactLocation(done) {
+    if (!navigator.geolocation) return done(false);
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      // Used only here in the browser, to place the stars; never sent anywhere.
+      place = { lat: pos.coords.latitude, lon: pos.coords.longitude, label: null, exact: true };
+      placeStars();
+      if (reduceMotion) draw(0);
+      done(true);
+    }, function () { done(false); }, { maximumAge: 600000, timeout: 15000 });
+  }
 
   // ----------------------------------------------------------------- odometer
 
@@ -201,12 +312,49 @@
   btn.appendChild(hint);
   note.appendChild(btn);
 
-  if (finePointer && !reduceMotion) {
-    var lensHint = document.createElement('p');
-    lensHint.className = 'lens-hint';
-    lensHint.textContent = 'Move your cursor through the stars. Their light bends around a mass you cannot see, the way it bends around dark matter.';
-    note.appendChild(lensHint);
+  // Caption: whose sky this is, an opt-in for exact location, and the lens hint.
+  var skyHint = document.createElement('p');
+  skyHint.className = 'lens-hint';
+  var skyText = document.createElement('span');
+  var locBtn = document.createElement('button');
+  locBtn.type = 'button';
+  locBtn.className = 'odometer-hint sky-locate';
+  locBtn.textContent = 'use my exact location';
+  var lensText = document.createElement('span');
+  var canLens = finePointer && !reduceMotion;
+
+  function updateSkyText() {
+    if (!usingCatalog) {
+      skyText.textContent = '';
+      locBtn.hidden = true;
+      lensText.textContent = canLens
+        ? 'Move your cursor through the stars. Their light bends around a mass you cannot see, the way it bends around dark matter.'
+        : '';
+      return;
+    }
+    lensText.textContent = canLens
+      ? ' Move your cursor through them: their light bends around a mass you cannot see, the way it bends around dark matter.'
+      : '';
+    skyText.textContent = place.exact
+      ? 'These are the stars overhead right now, where you are.'
+      : 'These are the stars overhead right now, as seen from near ' + place.label + '.';
+    locBtn.hidden = place.exact || !navigator.geolocation;
   }
+
+  locBtn.addEventListener('click', function () {
+    locBtn.textContent = 'finding you\u2026';
+    useExactLocation(function (ok) {
+      locBtn.textContent = ok ? 'use my exact location' : 'location unavailable';
+      updateSkyText();
+    });
+  });
+
+  skyHint.appendChild(skyText);
+  skyHint.appendChild(lensText);
+  skyHint.appendChild(locBtn);
+  note.appendChild(skyHint);
+  onPlaceChange = updateSkyText;
+  updateSkyText();
 
   footer.insertBefore(note, footer.querySelector('.made-by'));
 
