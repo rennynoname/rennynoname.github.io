@@ -790,3 +790,27 @@ button.sky-locate:focus-visible {
 button.sky-locate[hidden] {
   display: none;
 }
+
+/* ---------- News (home page) ---------- */
+
+.news {
+  margin-top: 2.6em;
+}
+
+.news .section-heading {
+  margin-top: 0;
+}
+
+.news p {
+  font-size: 1.02rem;
+  line-height: 1.7;
+}
+
+.news-date {
+  display: block;
+  font-size: 0.72rem;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #b07a52;
+  margin-bottom: 0.2em;
+}

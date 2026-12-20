@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Alida Angafor | Journal</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
 </head>
 <body>
   <div class="page">
@@ -65,9 +68,10 @@
     <footer>
       <hr />
       <p class="footer-links"><a href="page1.html">Journal</a></p>
-      <p class="made-by">&copy; 2026 Alida Angafor</p>
+      <p class="made-by">&copy; <span class="year">2026</span> Alida Angafor</p>
     </footer>
 
   </div>
+  <script>document.querySelectorAll(".year").forEach(function (e) { e.textContent = new Date().getFullYear(); });</script>
 </body>
 </html>
