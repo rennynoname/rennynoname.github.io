@@ -6,7 +6,10 @@
 //    centre of the screen, north at the top, east on the left, as a sky map
 //    held overhead). Location comes from the browser's time zone, with no
 //    permission prompt; visitors can opt in to their exact location. The sky
-//    turns in real time. If the catalog can't load, random stars stand in.
+//    turns in real time. The Moon (with its real phase) and the naked-eye
+//    planets are placed too (sky-astro.js), and resting the cursor on a
+//    bright star, planet or the Moon shows its name. If the catalog can't
+//    load, random stars stand in.
 //
 //    The cursor (or a finger) is an
 //    invisible point mass: each star's light is bent by the standard point-lens
@@ -71,6 +74,15 @@
 
   // ---- place catalog stars in the visitor's sky right now
 
+  // Sun, Moon and planets, recomputed with the stars (see sky-astro.js).
+  var moonObj = null;   // {x, y, alt, sunAngle, phaseAngle, illuminated} or null
+  var sunUp = false;
+  var starNames = {};
+  var PLANET_COLOURS = {
+    Mercury: [214, 206, 196], Venus: [246, 242, 230], Mars: [240, 168, 136],
+    Jupiter: [240, 228, 206], Saturn: [234, 214, 168]
+  };
+
   function placeStars() {
     if (!catalog) return;
     var jd = Date.now() / 86400000 + 2440587.5;
@@ -85,33 +97,91 @@
     var scale = Math.sqrt(W * W + H * H) / 2 / (2 * Math.tan(35 * DEG));
     var margin = 140; // keep stars just off screen so lensing can pull them in
 
+    function altAz(raDeg, decDeg) {
+      var ha = (lst - raDeg) * DEG, dec = decDeg * DEG;
+      var sinDec = Math.sin(dec), cosDec = Math.cos(dec);
+      var alt = Math.asin(Math.max(-1, Math.min(1, sinLat * sinDec + cosLat * cosDec * Math.cos(ha))));
+      // Azimuth from north through east.
+      var az = Math.atan2(-cosDec * Math.sin(ha), sinDec * cosLat - cosDec * Math.cos(ha) * sinLat);
+      return { alt: alt, az: az };
+    }
+    function project(alt, az) {
+      var rr = scale * 2 * Math.tan((Math.PI / 2 - alt) / 2);
+      // East on the left, as seen looking up; north at the top.
+      return { x: cx - rr * Math.sin(az), y: cy - rr * Math.cos(az) };
+    }
+    function onScreen(p) {
+      return p.x > -margin && p.x < W + margin && p.y > -margin && p.y < H + margin;
+    }
+    function brightness(m, alt) {
+      var horizon = Math.min(1, alt / (12 * DEG)); // dimmer near the horizon
+      return {
+        r: Math.max(0.38, 1.8 - 0.25 * m),
+        a: Math.max(0.14, Math.min(0.85, 0.9 - 0.12 * m)) * (0.35 + 0.65 * horizon)
+      };
+    }
+
     var out = [];
     for (var i = 0; i < catalog.length; i++) {
       var s = catalog[i];
-      var ha = (lst - s[0]) * DEG, dec = s[1] * DEG;
-      var sinDec = Math.sin(dec), cosDec = Math.cos(dec);
-      var sinAlt = sinLat * sinDec + cosLat * cosDec * Math.cos(ha);
-      if (sinAlt < 0) continue; // below the horizon
-      var alt = Math.asin(sinAlt);
-      // Azimuth from north through east.
-      var az = Math.atan2(-cosDec * Math.sin(ha), sinDec * cosLat - cosDec * Math.cos(ha) * sinLat);
-      var rr = scale * 2 * Math.tan((Math.PI / 2 - alt) / 2);
-      var x = cx - rr * Math.sin(az); // east on the left, as seen looking up
-      var y = cy - rr * Math.cos(az); // north at the top
-      if (x < -margin || x > W + margin || y < -margin || y > H + margin) continue;
-
-      var m = s[2];
-      var horizon = Math.min(1, alt / (12 * DEG)); // dimmer near the horizon
+      var h = altAz(s[0], s[1]);
+      if (h.alt < 0) continue; // below the horizon
+      var p = project(h.alt, h.az);
+      if (!onScreen(p)) continue;
+      var b = brightness(s[2], h.alt);
       out.push({
-        x: x, y: y,
-        r: Math.max(0.38, 1.8 - 0.25 * m),
-        a: Math.max(0.14, Math.min(0.85, 0.9 - 0.12 * m)) * (0.35 + 0.65 * horizon),
+        x: p.x, y: p.y, r: b.r, a: b.a,
         c: s[4] || (s[4] = starColour(s[3])),
         tw: 0.4 + ((i * 7919) % 100) / 70,  // steady per-star twinkle
-        ph: (i * 2.399) % (Math.PI * 2)
+        ph: (i * 2.399) % (Math.PI * 2),
+        name: starNames[i] || null
       });
     }
+
+    moonObj = null;
+    sunUp = false;
+    if (window.SkyAstro) {
+      var bd = window.SkyAstro.bodies(jd);
+      var sun = altAz(bd.sun.ra, bd.sun.dec);
+      sunUp = sun.alt > -6 * DEG; // brighter than civil twilight
+
+      // Planets shine steadily: no twinkle.
+      bd.planets.forEach(function (pl) {
+        var h = altAz(pl.ra, pl.dec);
+        if (h.alt < 0) return;
+        var p = project(h.alt, h.az);
+        if (!onScreen(p)) return;
+        var b = brightness(Math.max(-4.6, Math.min(2, pl.mag)), h.alt);
+        out.push({ x: p.x, y: p.y, r: b.r + 0.3, a: Math.min(0.95, b.a + 0.1),
+                   c: PLANET_COLOURS[pl.name], tw: 0, ph: Math.PI / 2, name: pl.name });
+      });
+
+      var mh = altAz(bd.moon.ra, bd.moon.dec);
+      mh.alt -= 0.95 * DEG * Math.cos(mh.alt); // parallax: we see the Moon from Earth's surface
+      if (mh.alt > 0) {
+        var mp = project(mh.alt, mh.az);
+        if (onScreen(mp)) {
+          // Which way the Sun lies on screen, so the lit side faces it.
+          var toVec = function (q) {
+            return [Math.cos(q.alt) * Math.sin(q.az), Math.cos(q.alt) * Math.cos(q.az), Math.sin(q.alt)];
+          };
+          var M = toVec(mh), S = toVec(sun);
+          var dot = M[0] * S[0] + M[1] * S[1] + M[2] * S[2];
+          var t = [S[0] - dot * M[0], S[1] - dot * M[1], S[2] - dot * M[2]];
+          var tl = Math.sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]) || 1;
+          var q = [M[0] + 0.02 * t[0] / tl, M[1] + 0.02 * t[1] / tl, M[2] + 0.02 * t[2] / tl];
+          var qp = project(Math.asin(q[2] / Math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2])),
+                           Math.atan2(q[0], q[1]));
+          moonObj = {
+            x: mp.x, y: mp.y, alt: mh.alt,
+            sunAngle: Math.atan2(qp.y - mp.y, qp.x - mp.x),
+            phaseAngle: bd.moon.phaseAngle, illuminated: bd.moon.illuminated
+          };
+        }
+      }
+    }
     stars = out;
+    onPlaceChange();
   }
 
   // ---- fallback: random stars if the catalog can't load
@@ -236,6 +306,64 @@
         }
       }
     }
+
+    if (moonObj) drawMoon(moonObj);
+    drawLabel();
+  }
+
+  // The Moon, drawn larger than life (its true size here would be about
+  // five pixels) with its real phase, lit side turned toward the Sun.
+  var MOON_R = 8;
+  function drawMoon(m) {
+    var a = fade * (0.45 + 0.5 * Math.min(1, m.alt / (12 * DEG)));
+    ctx.save();
+    ctx.translate(m.x, m.y);
+    ctx.rotate(m.sunAngle);
+    // Soft halo, then the dark disk faintly lit by earthshine.
+    var g = ctx.createRadialGradient(0, 0, MOON_R * 0.8, 0, 0, MOON_R * 4);
+    g.addColorStop(0, 'rgba(236,231,225,' + (0.06 * a * m.illuminated).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(236,231,225,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, MOON_R * 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(236,231,225,' + (0.07 * a).toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(0, 0, MOON_R, 0, Math.PI * 2); ctx.fill();
+    // Lit part: the sunward half-disk, closed by the terminator ellipse.
+    var xt = -MOON_R * Math.cos(m.phaseAngle); // terminator crossing: -r full, +r new
+    ctx.fillStyle = 'rgba(240,236,228,' + (0.68 * a).toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.arc(0, 0, MOON_R, -Math.PI / 2, Math.PI / 2, false);
+    if (xt < 0) ctx.ellipse(0, 0, -xt, MOON_R, 0, Math.PI / 2, Math.PI * 1.5, false);
+    else ctx.ellipse(0, 0, Math.max(0.01, xt), MOON_R, 0, Math.PI / 2, -Math.PI / 2, true);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Name whatever bright star, planet or the Moon sits under the cursor.
+  function drawLabel() {
+    if (lens.s < 0.3 || !usingCatalog) return;
+    var best = null, bestD = 16;
+    if (moonObj) {
+      var dm = Math.hypot(moonObj.x - lens.tx, moonObj.y - lens.ty);
+      if (dm < MOON_R + 14) { best = 'The Moon, ' + Math.round(moonObj.illuminated * 100) + '% lit'; bestD = 0; }
+    }
+    if (!best) {
+      for (var i = 0; i < stars.length; i++) {
+        var st = stars[i];
+        if (!st.name) continue;
+        var d = Math.hypot(st.x - lens.tx, st.y - lens.ty);
+        if (d < bestD) { bestD = d; best = st.name; }
+      }
+    }
+    if (!best) return;
+    ctx.font = 'italic 17px "Cormorant Garamond", Georgia, serif';
+    ctx.fillStyle = 'rgba(216,211,205,' + (0.9 * Math.min(1, (lens.s - 0.3) / 0.4)).toFixed(3) + ')';
+    var lx = lens.tx + EINSTEIN_RADIUS * 0.75, ly = lens.ty - EINSTEIN_RADIUS * 0.75;
+    if (lx + ctx.measureText(best).width > W - 8) {
+      ctx.textAlign = 'right'; lx = lens.tx - EINSTEIN_RADIUS * 0.75;
+    } else {
+      ctx.textAlign = 'left';
+    }
+    ctx.fillText(best, lx, Math.max(18, ly));
   }
 
   function frame(t) {
@@ -258,6 +386,7 @@
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (data) {
       catalog = data.stars;
+      starNames = data.names || {};
       placeFromTimeZone(data.zones);
       usingCatalog = true;
       placeStars();
@@ -335,9 +464,10 @@
     lensText.textContent = canLens
       ? ' Move your cursor through them: their light bends around a mass you cannot see, the way it bends around dark matter.'
       : '';
+    var hidden = sunUp ? ', hidden by daylight' : '';
     skyText.textContent = place.exact
-      ? 'These are the stars overhead right now, where you are.'
-      : 'These are the stars overhead right now, as seen from near ' + place.label + '.';
+      ? 'These are the stars overhead right now' + hidden + ', where you are.'
+      : 'These are the stars overhead right now' + hidden + ', as seen from near ' + place.label + '.';
     locBtn.hidden = place.exact || !navigator.geolocation;
   }
 
@@ -373,3 +503,6 @@
   update();
   setInterval(update, reduceMotion ? 1000 : 100);
 })();
+
+// Keep the copyright year current.
+document.querySelectorAll('.year').forEach(function (e) { e.textContent = new Date().getFullYear(); });
