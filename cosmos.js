@@ -366,8 +366,8 @@
     }
     if (!best) return;
 
-    ctx.font = 'italic 17px "Cormorant Garamond", Georgia, serif';
-    var w = ctx.measureText(best).width, h = 14, off = EINSTEIN_RADIUS * 0.75;
+    ctx.font = 'italic 15px "Cormorant Garamond", Georgia, serif';
+    var w = ctx.measureText(best).width, h = 12, off = EINSTEIN_RADIUS * 0.75;
     // Try up-right, up-left, down-right, down-left of the cursor; use the
     // first spot where the name stays on screen and clear of any text.
     var spots = [[lens.tx + off, lens.ty - off], [lens.tx - off - w, lens.ty - off],
@@ -390,7 +390,8 @@
     ctx.textAlign = 'left';
     ctx.shadowColor = 'rgba(13,13,14,0.95)';
     ctx.shadowBlur = 6;
-    ctx.fillStyle = 'rgba(216,211,205,' + (0.9 * Math.min(1, (lens.s - 0.3) / 0.4)).toFixed(3) + ')';
+    // Pale starlight blue, set apart from the warm body text and copper links.
+    ctx.fillStyle = 'rgba(178,196,226,' + (0.72 * Math.min(1, (lens.s - 0.3) / 0.4)).toFixed(3) + ')';
     ctx.fillText(best, spot[0], spot[1]);
     ctx.restore();
   }
