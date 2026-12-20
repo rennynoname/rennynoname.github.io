@@ -338,9 +338,19 @@
     ctx.restore();
   }
 
-  // Name whatever bright star, planet or the Moon sits under the cursor.
+  // Name whatever bright star, planet or the Moon sits under the cursor, but
+  // only in open sky: never while the cursor is over the page's text, and
+  // never where the name itself would overlap words.
+  var TEXTY = 'p, a, h1, h2, h3, h4, nav, img, li, button, input, textarea, label, select, span, em, strong, blockquote, hr';
+  function overText(x, y) {
+    if (x < 0 || y < 0 || x >= W || y >= H) return false;
+    var el = document.elementFromPoint(x, y);
+    return !!(el && el.closest && el.closest(TEXTY));
+  }
+
   function drawLabel() {
     if (lens.s < 0.3 || !usingCatalog) return;
+    if (overText(lens.tx, lens.ty)) return;
     var best = null, bestD = 16;
     if (moonObj) {
       var dm = Math.hypot(moonObj.x - lens.tx, moonObj.y - lens.ty);
@@ -355,15 +365,34 @@
       }
     }
     if (!best) return;
+
     ctx.font = 'italic 17px "Cormorant Garamond", Georgia, serif';
-    ctx.fillStyle = 'rgba(216,211,205,' + (0.9 * Math.min(1, (lens.s - 0.3) / 0.4)).toFixed(3) + ')';
-    var lx = lens.tx + EINSTEIN_RADIUS * 0.75, ly = lens.ty - EINSTEIN_RADIUS * 0.75;
-    if (lx + ctx.measureText(best).width > W - 8) {
-      ctx.textAlign = 'right'; lx = lens.tx - EINSTEIN_RADIUS * 0.75;
-    } else {
-      ctx.textAlign = 'left';
+    var w = ctx.measureText(best).width, h = 14, off = EINSTEIN_RADIUS * 0.75;
+    // Try up-right, up-left, down-right, down-left of the cursor; use the
+    // first spot where the name stays on screen and clear of any text.
+    var spots = [[lens.tx + off, lens.ty - off], [lens.tx - off - w, lens.ty - off],
+                 [lens.tx + off, lens.ty + off + h], [lens.tx - off - w, lens.ty + off + h]];
+    var spot = null;
+    for (var k = 0; k < spots.length && !spot; k++) {
+      var lx = spots[k][0], ly = spots[k][1];
+      if (lx < 6 || lx + w > W - 6 || ly - h < 6 || ly > H - 6) continue;
+      var clear = true;
+      for (var fx = 0; fx <= 1 && clear; fx += 0.5) {
+        for (var fy = 0; fy <= 1 && clear; fy += 1) {
+          if (overText(lx + w * fx, ly - h * fy)) clear = false;
+        }
+      }
+      if (clear) spot = spots[k];
     }
-    ctx.fillText(best, lx, Math.max(18, ly));
+    if (!spot) return;
+
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.shadowColor = 'rgba(13,13,14,0.95)';
+    ctx.shadowBlur = 6;
+    ctx.fillStyle = 'rgba(216,211,205,' + (0.9 * Math.min(1, (lens.s - 0.3) / 0.4)).toFixed(3) + ')';
+    ctx.fillText(best, spot[0], spot[1]);
+    ctx.restore();
   }
 
   function frame(t) {
